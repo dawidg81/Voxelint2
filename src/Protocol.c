@@ -563,6 +563,7 @@ static void Classic_LevelDataChunk(cc_uint8* data) {
 	/* Workaround for some servers that send LevelDataChunk before LevelInit due to their async sending behaviour */
 	if (!map_begunLoading) Classic_StartLoading();
 	usedLength = Mem_ReadU16_BE(data);
+	LoadingScreen_OnData(usedLength);
 
 	map_part.meta.mem.cur    = data + 2;
 	map_part.meta.mem.base   = data + 2;

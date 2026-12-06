@@ -2030,22 +2030,33 @@ void InventoryScreen_Hide(void) {
 /*########################################################################################################################*
 *------------------------------------------------------LoadingScreen------------------------------------------------------*
 *#########################################################################################################################*/
+
 static struct LoadingScreen {
 	Screen_Body
 	struct FontDesc font;
-	float progress; 
-	int rows;
-	
-	int progX, progY, progWidth, progHeight;
-	struct TextWidget title, message;
+	float progress;
+
+	int progX, progWidth, progHeight;
+	struct TextWidget title, message;   /* 'title' now shows the stats line */
 	cc_string titleStr, messageStr;
 	const char* lastState;
+
+	cc_uint64 lastSample, lastBytes;
+	float speed;
 
 	char _titleBuffer[STRING_SIZE];
 	char _messageBuffer[STRING_SIZE];
 	struct Widget* __widgets[2];
 } LoadingScreen CC_BIG_VAR;
-#define LOADING_TILE_SIZE 64
+
+#define LOADING_MARGIN            8    /* distance from the top-left corner */
+#define LOADING_BAR_WIDTH         120
+#define LOADING_BAR_HEIGHT        6
+#define LOADING_STATS_INTERVAL_MS 250  /* how often the text is rebuilt */
+
+static cc_uint64 load_bytes; /* level data bytes received for the current map */
+
+void LoadingScreen_OnData(int bytes) { load_bytes += bytes; }
 
 static void LoadingScreen_SetTitle(struct LoadingScreen* s) {
 	TextWidget_Set(&s->title, &s->titleStr, &s->font);
@@ -2056,27 +2067,90 @@ static void LoadingScreen_SetMessage(struct LoadingScreen* s) {
 	s->dirty = true;
 }
 
-static void LoadingScreen_CalcMaxVertices(struct LoadingScreen* s) {
-	s->rows = Math_CeilDiv(Window_UI.Height, LOADING_TILE_SIZE);
-	s->maxVertices = Screen_CalcDefaultMaxVertices(s) + s->rows * 4;
+static void LoadingScreen_AppendSize(cc_string* str, float bytes, const char* suffix) {
+	static const char* units[] = { "B", "KiB", "MiB", "GiB" };
+	int i = 0;
+	while (bytes >= 1024.0f && i < 3) { bytes /= 1024.0f; i++; }
+
+	if (i == 0) {
+		String_AppendInt(str, (int)bytes);
+	} else {
+		String_AppendFloat(str, bytes, 1);
+	}
+	String_AppendConst(str, " ");
+	String_AppendConst(str, units[i]);
+	String_AppendConst(str, suffix);
+}
+
+static void LoadingScreen_UpdateStats(struct LoadingScreen* s) {
+	cc_uint64 now = Stopwatch_Measure();
+	int ms = Stopwatch_ElapsedMS(s->lastSample, now);
+	float inst;
+
+	if (ms < LOADING_STATS_INTERVAL_MS) return;
+
+	/* smoothed speed so the number doesn't flicker with every packet burst */
+	inst     = (float)(load_bytes - s->lastBytes) * 1000.0f / ms;
+	s->speed = (s->speed == 0.0f) ? inst : (s->speed * 0.6f + inst * 0.4f);
+	s->lastSample = now;
+	s->lastBytes  = load_bytes;
+
+	s->titleStr.length = 0;
+	String_AppendInt(&s->titleStr, (int)(s->progress * 100.0f));
+	String_AppendConst(&s->titleStr, "%");
+	if (load_bytes) {   /* singleplayer generation has no network data */
+		String_AppendConst(&s->titleStr, "  ");
+		LoadingScreen_AppendSize(&s->titleStr, (float)load_bytes, "");
+		String_AppendConst(&s->titleStr, "  ");
+		LoadingScreen_AppendSize(&s->titleStr, s->speed, "/s");
+	}
+	LoadingScreen_SetTitle(s);
+}
+
+static void LoadingScreen_Update(void* screen, float delta) {
+	LoadingScreen_UpdateStats((struct LoadingScreen*)screen);
+}
+
+static void LoadingScreen_MapLoading(void* screen, float progress) {
+	((struct LoadingScreen*)screen)->progress = progress;
+}
+
+static void LoadingScreen_MapLoaded(void* screen) {
+	Gui_Remove((struct Screen*)screen);
+}
+
+static void LoadingScreen_Init(void* screen) {
+	struct LoadingScreen* s = (struct LoadingScreen*)screen;
+	s->widgets     = s->__widgets;
+	s->numWidgets  = 0;
+	s->maxWidgets  = Array_Elems(s->__widgets);
+
+	TextWidget_Add(s, &s->title);
+	TextWidget_Add(s, &s->message);
+
+	s->maxVertices = Screen_CalcDefaultMaxVertices(s);
+	Gfx_SetFog(false);
+	Event_Register_(&WorldEvents.Loading,   s, LoadingScreen_MapLoading);
+	Event_Register_(&WorldEvents.MapLoaded, s, LoadingScreen_MapLoaded);
 }
 
 static void LoadingScreen_Layout(void* screen) {
 	struct LoadingScreen* s = (struct LoadingScreen*)screen;
-	int oldRows, y;
-	Widget_SetLocation(&s->title,   ANCHOR_CENTRE, ANCHOR_CENTRE, 0, -31);
-	Widget_SetLocation(&s->message, ANCHOR_CENTRE, ANCHOR_CENTRE, 0,  17);
-	y = Display_ScaleY(34);
+	int x = Display_ScaleX(LOADING_MARGIN);
+	int y = Display_ScaleY(LOADING_MARGIN);
 
-	s->progWidth  = Display_ScaleX(200);
-	s->progX      = Gui_CalcPos(ANCHOR_CENTRE, 0, s->progWidth,  Window_UI.Width);
-	s->progHeight = Display_ScaleY(4);
-	s->progY      = Gui_CalcPos(ANCHOR_CENTRE, y, s->progHeight, Window_UI.Height);
+	s->progX      = x;
+	s->progWidth  = Display_ScaleX(LOADING_BAR_WIDTH);
+	s->progHeight = Display_ScaleY(LOADING_BAR_HEIGHT);
 
-	oldRows = s->rows;
-	LoadingScreen_CalcMaxVertices(s);
-	if (oldRows == s->rows) return;
-	Screen_UpdateVb(s);
+	/* [bar] 42%  1.3 MiB  512.4 KiB/s */
+	Widget_SetLocation(&s->title,   ANCHOR_MIN, ANCHOR_MIN,
+		x + s->progWidth + Display_ScaleX(8), y);
+	/* second row: MOTD / generator stage */
+	Widget_SetLocation(&s->message, ANCHOR_MIN, ANCHOR_MIN,
+		x, y + Display_ScaleY(28));
+
+	s->dirty = true;
 }
 
 static void LoadingScreen_ContextLost(void* screen) {
@@ -2097,76 +2171,30 @@ static void LoadingScreen_BuildMesh(void* screen) {
 	struct LoadingScreen* s = (struct LoadingScreen*)screen;
 	struct VertexTextured* data;
 	struct VertexTextured** ptr;
-	struct Texture tex;
-	TextureLoc loc;
-	int atlasIndex, i;
 
 	data = Screen_LockVb(s);
 	ptr  = &data;
-
-	loc       = Block_Tex(BLOCK_DIRT, FACE_YMAX);
-	Tex_SetRect(tex, 0,0, Window_UI.Width,LOADING_TILE_SIZE);
-	tex.uv    = Atlas1D_TexRec(loc, 1, &atlasIndex);
-	tex.uv.u2 = (float)Window_UI.Width / LOADING_TILE_SIZE;
-	
-	for (i = 0; i < s->rows; i++) {
-		tex.y = i * LOADING_TILE_SIZE;
-		Gfx_Make2DQuad(&tex, PackedCol_Make(64, 64, 64, 255), ptr);
-	}
-
 	Widget_BuildMesh(&s->title,   ptr);
 	Widget_BuildMesh(&s->message, ptr);
 	Gfx_UnlockDynamicVb(s->vb);
 }
 
-static void LoadingScreen_MapLoading(void* screen, float progress) {
-	((struct LoadingScreen*)screen)->progress = progress;
-}
-
-static void LoadingScreen_MapLoaded(void* screen) {
-	Gui_Remove((struct Screen*)screen);
-}
-
-static void LoadingScreen_Init(void* screen) {
-	struct LoadingScreen* s = (struct LoadingScreen*)screen;
-	s->widgets     = s->__widgets;
-	s->numWidgets  = 0;
-	s->maxWidgets  = Array_Elems(s->__widgets);
-
-	TextWidget_Add(s, &s->title);
-	TextWidget_Add(s, &s->message);
-
-	LoadingScreen_CalcMaxVertices(s);
-	Gfx_SetFog(false);
-	Event_Register_(&WorldEvents.Loading,   s, LoadingScreen_MapLoading);
-	Event_Register_(&WorldEvents.MapLoaded, s, LoadingScreen_MapLoaded);
-}
-
 static void LoadingScreen_Render(void* screen, float delta) {
 	struct LoadingScreen* s = (struct LoadingScreen*)screen;
-	int offset, filledWidth;
-	TextureLoc loc;
+	int offset, barY, filledWidth;
 
 	Gfx_SetVertexFormat(VERTEX_FORMAT_TEXTURED);
 	Gfx_BindDynamicVb(s->vb);
 
-	/* Draw background dirt */
 	offset = 0;
-	if (s->rows) {
-		loc = Block_Tex(BLOCK_DIRT, FACE_YMAX);
-		Atlas1D_Bind(Atlas1D_Index(loc));
-		Gfx_DrawVb_IndexedTris_Range(s->rows * 4, 0, DRAW_HINT_SPRITE);
-		offset = s->rows * 4;
-	}
-
 	offset = Widget_Render2(&s->title,   offset);
 	offset = Widget_Render2(&s->message, offset);
 
+	/* bar is vertically centred on the stats text */
+	barY        = s->title.y + (s->title.height - s->progHeight) / 2;
 	filledWidth = (int)(s->progWidth * s->progress);
-	Gfx_Draw2DFlat(s->progX, s->progY, s->progWidth, 
-					s->progHeight, PackedCol_Make(128, 128, 128, 255));
-	Gfx_Draw2DFlat(s->progX, s->progY, filledWidth,  
-					s->progHeight, PackedCol_Make(128, 255, 128, 255));
+	Gfx_Draw2DFlat(s->progX, barY, s->progWidth, s->progHeight, PackedCol_Make(0,   0,   0, 150));
+	Gfx_Draw2DFlat(s->progX, barY, filledWidth,  s->progHeight, PackedCol_Make(128, 255, 128, 255));
 }
 
 static void LoadingScreen_Free(void* screen) {
@@ -2177,17 +2205,22 @@ static void LoadingScreen_Free(void* screen) {
 
 CC_NOINLINE static void LoadingScreen_ShowCommon(const cc_string* title, const cc_string* message) {
 	struct LoadingScreen* s = &LoadingScreen;
-	s->lastState = NULL;
-	s->progress  = 0.0f;
+	s->lastState  = NULL;
+	s->progress   = 0.0f;
+	s->speed      = 0.0f;
+	s->lastSample = Stopwatch_Measure();
+	s->lastBytes  = 0;
+	load_bytes    = 0;
 
-	String_InitArray(s->titleStr,   s->_titleBuffer);
-	String_AppendString(&s->titleStr,   title);
+	/* 'title' is no longer shown; the first row is the stats line */
+	String_InitArray(s->titleStr, s->_titleBuffer);
+	String_AppendConst(&s->titleStr, "0%");
 	String_InitArray(s->messageStr, s->_messageBuffer);
 	String_AppendString(&s->messageStr, message);
-	
+
 	s->grabsInput  = true;
-	s->blocksWorld = true;
-	Gui_Add((struct Screen*)s, 
+	s->blocksWorld = false;   /* world is rendered underneath */
+	Gui_Add((struct Screen*)s,
 		Game_ClassicMode ? GUI_PRIORITY_OLDLOADING : GUI_PRIORITY_LOADING);
 }
 

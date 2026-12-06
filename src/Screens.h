@@ -30,6 +30,7 @@ void InventoryScreen_Show(void);
 void InventoryScreen_Hide(void);
 void HUDScreen_Show(void);
 void LoadingScreen_Show(const cc_string* title, const cc_string* message);
+void LoadingScreen_OnData(int bytes);
 void GeneratingScreen_Show(void);
 void ChatScreen_Show(void);
 void SpecialTextScreen_Show(void);
