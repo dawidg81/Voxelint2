@@ -152,7 +152,7 @@ static void PerspectiveCamera_CalcViewBobbing(struct LocalPlayer* p, float t, fl
 		return;
 	}
 	
-	bobStrength = Math_Lerp(e->Anim.BobStrengthO, e->Anim.BobStrengthN, t) * 1.5;
+	bobStrength = Math_Lerp(e->Anim.BobStrengthO, e->Anim.BobStrengthN, t);
 	bobbingHor  = Math_CosF(e->Anim.WalkTime)            * e->Anim.Swing * (2.5f/16.0f);
 	bobbingVer  = Math_AbsF(Math_SinF(e->Anim.WalkTime)) * e->Anim.Swing * (2.5f/16.0f);
 
@@ -201,7 +201,57 @@ static Vec2 FirstPersonCamera_GetOrientation(void) {
 	return v;
 }
 
-static Vec3 FirstPersonCamera_GetPosition(float t) {
+#define CAMLAG_STRENGTH  1.20f  /* lag per block moved; steady lag while moving ≈ speed * this / CAMLAG_RETURN */
+#define CAMLAG_RETURN    5.0f   /* how fast the camera catches up (per second) */
+#define CAMLAG_MAX_XZ    2.20f  /* max horizontal lag in blocks */
+#define CAMLAG_MAX_Y     3.20f  /* max vertical lag in blocks */
+#define CAMLAG_Y_SCALE   1.0f   /* vertical movement counts less */
+
+static Vec3 camlag_lastPos, camlag_off;
+static cc_uint64 camlag_lastTime;
+static cc_bool camlag_init;
+
+static Vec3 FirstPersonCamera_CalcLag(struct Entity* e) {
+	cc_uint64 now = Stopwatch_Measure();
+	float dt, k, dx, dy, dz;
+
+	if (!camlag_init) {
+		camlag_lastPos  = e->Position;
+		camlag_lastTime = now;
+		camlag_off.x = 0; camlag_off.y = 0; camlag_off.z = 0;
+		camlag_init = true;
+	}
+
+	dt = Stopwatch_ElapsedMicroseconds(camlag_lastTime, now) / 1000000.0f;
+	camlag_lastTime = now;
+
+	dx = e->Position.x - camlag_lastPos.x;
+	dy = e->Position.y - camlag_lastPos.y;
+	dz = e->Position.z - camlag_lastPos.z;
+	camlag_lastPos = e->Position;
+
+	/* Teleport / respawn: ignore the jump */
+	if (dx * dx + dy * dy + dz * dz > 9.0f) { dx = 0; dy = 0; dz = 0; }
+
+	/* Camera lags behind: push opposite to movement (world space) */
+	camlag_off.x -= dx * CAMLAG_STRENGTH;
+	camlag_off.y -= dy * CAMLAG_STRENGTH * CAMLAG_Y_SCALE;
+	camlag_off.z -= dz * CAMLAG_STRENGTH;
+
+	/* Ease back to zero */
+	k = dt * CAMLAG_RETURN; if (k > 1.0f) k = 1.0f;
+	camlag_off.x -= camlag_off.x * k;
+	camlag_off.y -= camlag_off.y * k;
+	camlag_off.z -= camlag_off.z * k;
+
+	Math_Clamp(camlag_off.x, -CAMLAG_MAX_XZ, CAMLAG_MAX_XZ);
+	Math_Clamp(camlag_off.y, -CAMLAG_MAX_Y,  CAMLAG_MAX_Y);
+	Math_Clamp(camlag_off.z, -CAMLAG_MAX_XZ, CAMLAG_MAX_XZ);
+
+	return camlag_off;
+}
+
+/*static Vec3 FirstPersonCamera_GetPosition(float t) {
 	struct LocalPlayer* p = Entities.CurPlayer;
 	struct Entity* e = &p->Base;
 
@@ -210,6 +260,23 @@ static Vec3 FirstPersonCamera_GetPosition(float t) {
 	PerspectiveCamera_CalcViewBobbing(p, t, 1);
 	
 	camPos.y += Camera.BobbingVer;
+	camPos.x += Camera.BobbingHor * Math_CosF(yaw);
+	camPos.z += Camera.BobbingHor * Math_SinF(yaw);
+	return camPos;
+}*/
+
+static Vec3 FirstPersonCamera_GetPosition(float t) {
+	struct LocalPlayer* p = Entities.CurPlayer;
+	struct Entity* e = &p->Base;
+
+	Vec3 camPos   = Entity_GetEyePosition(e);
+	Vec3 lag      = FirstPersonCamera_CalcLag(e);
+	float yaw     = e->Yaw * MATH_DEG2RAD;
+	PerspectiveCamera_CalcViewBobbing(p, t, 1);
+
+	camPos.x += lag.x;
+	camPos.y += lag.y + Camera.BobbingVer;
+	camPos.z += lag.z;
 	camPos.x += Camera.BobbingHor * Math_CosF(yaw);
 	camPos.z += Camera.BobbingHor * Math_SinF(yaw);
 	return camPos;
