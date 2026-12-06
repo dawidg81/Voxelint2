@@ -897,9 +897,9 @@ void PhysicsComp_Init(struct PhysicsComp* comp, struct Entity* entity) {
 	Vec3_Set(comp->groundFriction, 0.6f,   1.0f,  0.6f);
 }
 
-#define FLOAT_BIAS    0.025f  /* cancels liquid gravity so the spring settles where it should */
+#define FLOAT_BIAS    0.001f  /* cancels liquid gravity so the spring settles where it should */
 #define FLOAT_SPRING  0.05f   /* stiffness: higher = tighter hold at the surface */
-#define FLOAT_TARGET  0.60f   /* fractional block height the feet settle at */
+#define FLOAT_TARGET  0.20f   /* fractional block height the feet settle at */
 #define FLOAT_BOB     0.08f   /* sine amplitude; set 0 for a perfectly still float */
 
 static cc_bool PhysicsComp_TouchesLiquid(BlockID block) { return Blocks.Collide[block] == COLLIDE_LIQUID; }

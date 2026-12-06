@@ -2192,6 +2192,10 @@ static void LoadingScreen_Render(void* screen, float delta) {
 	boxY = s->progY - Display_ScaleY(LOADING_BOX_PAD);
 	Gfx_Draw2DFlat(boxX, boxY, boxW, boxH, PackedCol_Make(0, 0, 0, 140));
 
+	if (s->blocksWorld) {
+		Gfx_Draw2DFlat(0, 0, Window_UI.Width, Window_UI.Height, PackedCol_Make(32, 32, 32, 255));
+	}
+
 	Gfx_SetVertexFormat(VERTEX_FORMAT_TEXTURED);
 	Gfx_BindDynamicVb(s->vb);
 
@@ -2304,6 +2308,7 @@ void GeneratingScreen_Show(void) {
 
 	LoadingScreen.VTABLE = &GeneratingScreen_VTABLE;
 	LoadingScreen_ShowCommon(&title, &message);
+	LoadingScreen.blocksWorld = true;   /* world has dimensions but no blocks yet */
 }
 
 

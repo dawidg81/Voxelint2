@@ -202,9 +202,9 @@ static Vec2 FirstPersonCamera_GetOrientation(void) {
 }
 
 #define CAMLAG_STRENGTH  1.20f  /* lag per block moved; steady lag while moving ≈ speed * this / CAMLAG_RETURN */
-#define CAMLAG_RETURN    5.0f   /* how fast the camera catches up (per second) */
-#define CAMLAG_MAX_XZ    2.20f  /* max horizontal lag in blocks */
-#define CAMLAG_MAX_Y     3.20f  /* max vertical lag in blocks */
+#define CAMLAG_RETURN    10.0f   /* how fast the camera catches up (per second) */
+#define CAMLAG_MAX_XZ    0.50f  /* max horizontal lag in blocks */
+#define CAMLAG_MAX_Y     1.20f  /* max vertical lag in blocks */
 #define CAMLAG_Y_SCALE   1.0f   /* vertical movement counts less */
 
 static Vec3 camlag_lastPos, camlag_off;
