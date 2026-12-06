@@ -795,17 +795,12 @@ static void OnNewMapLoaded(void) {
 		                && World.ChunksY == keptChunksY
 		                && World.ChunksZ == keptChunksZ;
 		if (sameGrid) {
-			/* Keep old meshes; each chunk is replaced when its rebuild happens */
-			for (i = 0; i < chunksCount; i++)
-			{
-				mapChunks[i].flags &= ~(CHUNK_FLAG_EMPTY | CHUNK_FLAG_ALL_AIR);
-				mapChunks[i].flags |=  CHUNK_FLAG_DIRTY;
-			}
+			RefreshChunks();   /* marks every chunk for rebuild, keeps the old meshes */
 			chunksKept = false;
 			chunkPos   = IVec3_MaxValue();
 			lastCamPos = Vec3_BigPos();
 			return;
-		}
+		}	
 		OnNewMap(); /* different grid size: full teardown, using the old chunksCount */
 	}
 
