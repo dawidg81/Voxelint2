@@ -32,6 +32,15 @@ static cc_bool sway_init;
 #define SWAY_POS_SCALE  0.025f /* view-space units per degree of lag */
 // #define SWAY_ROT_SCALE  1.0f   /* degrees of arm rotation per degree of lag */
 
+static Vec3 sway_lastPos;
+static Vec3 sway_move;   /* position lag in view space: x = right, y = up, z = back */
+
+#define MOVE_STRENGTH  0.15f  /* lag per block moved; steady lag while walking ≈ speed * this / MOVE_RETURN */
+#define MOVE_RETURN    8.0f   /* how fast the lag settles (per second) */
+#define MOVE_MAX_XZ    1.15f  /* max lag sideways / forwards (view-space units) */
+#define MOVE_MAX_Y     1.10f  /* max lag vertically */
+#define MOVE_Y_SCALE   0.6f   /* vertical movement counts less than horizontal */
+
 static float SwaySoftLimit(float v) {
 	return SWAY_MAX_DEG * v / (SWAY_MAX_DEG + Math_AbsF(v));
 }
@@ -46,7 +55,7 @@ static void SetHeldModel(struct Model* model) {
 	Gfx_DeleteDynamicVb(&held_entity.ModelVB);
 #endif
 }
-
+/*
 static void HeldBlockRenderer_Sway(float delta) {
 	struct Entity* p = &Entities.CurPlayer->Base;
 	float dYaw, dPitch, k;
@@ -76,13 +85,87 @@ static void HeldBlockRenderer_Sway(float delta) {
 	Math_Clamp(sway_yaw,   -SWAY_MAX_DEG, SWAY_MAX_DEG);
 	Math_Clamp(sway_pitch, -SWAY_MAX_DEG, SWAY_MAX_DEG);
 
-	/* Position only: no rotation, the arm keeps facing the camera the same way */
+	// Position only: no rotation, the arm keeps facing the camera the same way
 	held_entity.Position.x += sway_yaw   * SWAY_POS_SCALE;
 	held_entity.Position.y -= sway_pitch * SWAY_POS_SCALE;
 
 	held_entity.Position.z += (Math_AbsF(sway_yaw) + Math_AbsF(sway_pitch)) * 0.003f;
-}
+}*/
 
+static void HeldBlockRenderer_Sway(float delta) {
+	struct Entity* p = &Entities.CurPlayer->Base;
+	float dYaw, dPitch, k;
+	float dx, dy, dz, yawRad, pitchRad, sinY, cosY, sinP, cosP, right, up, fwd;
+
+	if (!sway_init) {
+		sway_lastYaw = p->Yaw; sway_lastPitch = p->Pitch;
+		sway_yaw = 0; sway_pitch = 0;
+		sway_lastPos = p->Position;
+		sway_move.x = 0; sway_move.y = 0; sway_move.z = 0;
+		sway_init = true;
+	}
+
+	/* ---- camera angle sway ---- */
+	dYaw = p->Yaw - sway_lastYaw;
+	if (dYaw >  180.0f) dYaw -= 360.0f;
+	if (dYaw < -180.0f) dYaw += 360.0f;
+	dPitch = p->Pitch - sway_lastPitch;
+	if (dPitch >  180.0f) dPitch -= 360.0f;
+	if (dPitch < -180.0f) dPitch += 360.0f;
+	sway_lastYaw = p->Yaw; sway_lastPitch = p->Pitch;
+
+	sway_yaw   -= dYaw   * SWAY_STRENGTH;
+	sway_pitch -= dPitch * SWAY_STRENGTH;
+
+	k = delta * SWAY_RETURN; if (k > 1.0f) k = 1.0f;
+	sway_yaw   -= sway_yaw   * k;
+	sway_pitch -= sway_pitch * k;
+
+	Math_Clamp(sway_yaw,   -SWAY_MAX_DEG, SWAY_MAX_DEG);
+	Math_Clamp(sway_pitch, -SWAY_MAX_DEG, SWAY_MAX_DEG);
+
+	/* ---- player movement lag ---- */
+	dx = p->Position.x - sway_lastPos.x;
+	dy = p->Position.y - sway_lastPos.y;
+	dz = p->Position.z - sway_lastPos.z;
+	sway_lastPos = p->Position;
+
+	/* Teleport / respawn: ignore the jump instead of flinging the hand */
+	if (dx * dx + dy * dy + dz * dz > 9.0f) { dx = 0; dy = 0; dz = 0; }
+
+	/* Vertical movement counts less than horizontal (applied in world space) */
+	dy *= MOVE_Y_SCALE;
+
+	/* Project world movement onto the camera's right / up / forward axes */
+	yawRad   = p->Yaw   * MATH_DEG2RAD;
+	pitchRad = p->Pitch * MATH_DEG2RAD;
+	sinY = Math_SinF(yawRad);   cosY = Math_CosF(yawRad);
+	sinP = Math_SinF(pitchRad); cosP = Math_CosF(pitchRad);
+
+	right = dx * cosY + dz * sinY;
+	up    = dx * (sinY * sinP) + dy * cosP + dz * (-cosY * sinP);
+	fwd   = dx * (sinY * cosP) + dy * (-sinP) + dz * (-cosY * cosP);
+
+	/* Hand lags behind: opposite to movement. View forward is -z, so lagging back is +z */
+	sway_move.x -= right * MOVE_STRENGTH;
+	sway_move.y -= up    * MOVE_STRENGTH;
+	sway_move.z += fwd   * MOVE_STRENGTH;
+
+	k = delta * MOVE_RETURN; if (k > 1.0f) k = 1.0f;
+	sway_move.x -= sway_move.x * k;
+	sway_move.y -= sway_move.y * k;
+	sway_move.z -= sway_move.z * k;
+
+	Math_Clamp(sway_move.x, -MOVE_MAX_XZ, MOVE_MAX_XZ);
+	Math_Clamp(sway_move.y, -MOVE_MAX_Y,  MOVE_MAX_Y);
+	Math_Clamp(sway_move.z, -MOVE_MAX_XZ, MOVE_MAX_XZ);
+
+	/* ---- apply (position only) ---- */
+	held_entity.Position.x += sway_yaw   * SWAY_POS_SCALE + sway_move.x;
+	held_entity.Position.y -= sway_pitch * SWAY_POS_SCALE;
+	held_entity.Position.y += sway_move.y;
+	held_entity.Position.z += sway_move.z;
+}
 static void HeldBlockRenderer_RenderModel(void) {
 	struct Model* model;
 

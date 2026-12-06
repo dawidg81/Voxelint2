@@ -897,6 +897,11 @@ void PhysicsComp_Init(struct PhysicsComp* comp, struct Entity* entity) {
 	Vec3_Set(comp->groundFriction, 0.6f,   1.0f,  0.6f);
 }
 
+#define FLOAT_BIAS    0.025f  /* cancels liquid gravity so the spring settles where it should */
+#define FLOAT_SPRING  0.05f   /* stiffness: higher = tighter hold at the surface */
+#define FLOAT_TARGET  0.60f   /* fractional block height the feet settle at */
+#define FLOAT_BOB     0.08f   /* sine amplitude; set 0 for a perfectly still float */
+
 static cc_bool PhysicsComp_TouchesLiquid(BlockID block) { return Blocks.Collide[block] == COLLIDE_LIQUID; }
 void PhysicsComp_UpdateVelocityState(struct PhysicsComp* comp) {
 	struct Entity* entity   = comp->Entity;
@@ -946,8 +951,15 @@ void PhysicsComp_UpdateVelocityState(struct PhysicsComp* comp) {
 			/* either A) climb up solid on side B) jump bob in water */
 			if (Collisions_HitHorizontal(comp->Collisions)) {
 				entity->Velocity.y += touchLava ? 0.30f : 0.13f;
-			} else if (comp->CanLiquidJump) {
-				entity->Velocity.y += touchLava ? 0.20f : 0.10f;
+			} else if (touchLava) {
+				if (comp->CanLiquidJump) entity->Velocity.y += 0.20f;   /* lava: unchanged */
+			} else {
+				/* water: float at the surface with a smooth bob instead of hopping */
+				static int bobTick;
+				float frac = Math_Mod1(entity->Position.y);
+				float bob  = FLOAT_BOB * Math_SinF(bobTick++ * 0.3f);
+
+				entity->Velocity.y += FLOAT_BIAS + FLOAT_SPRING * (FLOAT_TARGET + bob - frac);
 			}
 			comp->CanLiquidJump = false;
 		}
