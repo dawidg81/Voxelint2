@@ -101,6 +101,7 @@ void Gui_ShowDefault(void) {
 	HUDScreen_Show();
 	ChatScreen_Show();
 	SpecialTextScreen_Show();
+	TabListOverlay_Show(true);  // Add this line to show tablist by default
 #ifdef CC_BUILD_TOUCH
 	TouchScreen_Show();
 #endif

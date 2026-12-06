@@ -63,14 +63,13 @@ CC_NOINLINE static cc_bool IsOnlyChatActive(void) {
 	return true;
 }
 
-
 /*########################################################################################################################*
 *--------------------------------------------------------HUDScreen--------------------------------------------------------*
 *#########################################################################################################################*/
 static struct HUDScreen {
 	Screen_Body
 	struct FontDesc font;
-	struct TextWidget line1, line2;
+	struct TextWidget line1, line2, line3;
 	struct TextAtlas posAtlas;
 	float accumulator;
 	int frames, posCount;
@@ -78,7 +77,9 @@ static struct HUDScreen {
 	float lastSpeed;
 	int lastFov;
 	int lastX, lastY, lastZ;
+	float lastPosX, lastPosY, lastPosZ;
 	struct HotbarWidget hotbar;
+	cc_bool showDetailedPos;
 } HUDScreen_Instance CC_BIG_VAR;
 
 /* Each integer can be at most 10 digits + minus prefix */
@@ -128,32 +129,38 @@ static void HUDScreen_RemakeLine1(struct HUDScreen* s) {
 static void HUDScreen_BuildPosition(struct HUDScreen* s, struct VertexTextured* data) {
 	struct VertexTextured* cur = data;
 	struct TextAtlas* atlas = &s->posAtlas;
-	struct Texture tex;
-	IVec3 pos;
+	Vec3 pos;
+	
+	if (!s->showDetailedPos) {
+		/* Original implementation with atlas */
+		struct Texture tex;
+		IVec3 ipos;
 
-	/* Make "Position: " prefix */
-	tex = atlas->tex; 
-	tex.x     = 2 + DisplayInfo.ContentOffsetX;
-	tex.width = atlas->offset;
-	Gfx_Make2DQuad(&tex, PACKEDCOL_WHITE, &cur);
+		tex = atlas->tex; 
+		tex.x     = 2 + DisplayInfo.ContentOffsetX;
+		tex.width = atlas->offset;
+		Gfx_Make2DQuad(&tex, PACKEDCOL_WHITE, &cur);
 
-	IVec3_Floor(&pos, &Entities.CurPlayer->Base.Position);
-	atlas->curX = tex.x + tex.width;
+		IVec3_Floor(&ipos, &Entities.CurPlayer->Base.Position);
+		atlas->curX = tex.x + tex.width;
 
-	/* Make (X, Y, Z) suffix */
-	TextAtlas_Add(atlas,       13, &cur);
-	TextAtlas_AddInt(atlas, pos.x, &cur);
-	TextAtlas_Add(atlas,       11, &cur);
-	TextAtlas_AddInt(atlas, pos.y, &cur);
-	TextAtlas_Add(atlas,       11, &cur);
-	TextAtlas_AddInt(atlas, pos.z, &cur);
-	TextAtlas_Add(atlas,       14, &cur);
+		TextAtlas_Add(atlas,        13, &cur);
+		TextAtlas_AddInt(atlas, ipos.x, &cur);
+		TextAtlas_Add(atlas,        11, &cur);
+		TextAtlas_AddInt(atlas, ipos.y, &cur);
+		TextAtlas_Add(atlas,        11, &cur);
+		TextAtlas_AddInt(atlas, ipos.z, &cur);
+		TextAtlas_Add(atlas,        14, &cur);
 
-	s->lastX = pos.x;
-	s->lastY = pos.y;
-	s->lastZ = pos.z;
+		s->lastX = ipos.x;
+		s->lastY = ipos.y;
+		s->lastZ = ipos.z;
 
-	s->posCount = (int)(cur - data);
+		s->posCount = (int)(cur - data);
+	} else {
+		/* New detailed position display - will be handled by TextWidget instead */
+		s->posCount = 0;
+	}
 }
 
 static cc_bool HUDScreen_HasHacksChanged(struct HUDScreen* s) {
@@ -189,7 +196,6 @@ static void HUDScreen_RemakeLine2(struct HUDScreen* s) {
 	TextWidget_Set(&s->line2, &status, &s->font);
 }
 
-
 static void HUDScreen_ContextLost(void* screen) {
 	struct HUDScreen* s = (struct HUDScreen*)screen;
 	Font_Free(&s->font);
@@ -199,6 +205,7 @@ static void HUDScreen_ContextLost(void* screen) {
 	Elem_Free(&s->hotbar);
 	Elem_Free(&s->line1);
 	Elem_Free(&s->line2);
+	Elem_Free(&s->line3);  // Add this
 }
 
 static void HUDScreen_ContextRecreated(void* screen) {	
@@ -228,6 +235,7 @@ static void HUDScreen_Layout(void* screen) {
 	struct HUDScreen* s = (struct HUDScreen*)screen;
 	struct TextWidget* line1 = &s->line1;
 	struct TextWidget* line2 = &s->line2;
+	struct TextWidget* line3 = &s->line3;
 	int posY;
 
 	Widget_SetLocation(line1, ANCHOR_MIN, ANCHOR_MIN, 
@@ -238,13 +246,18 @@ static void HUDScreen_Layout(void* screen) {
 						2 + DisplayInfo.ContentOffsetX, 0);
 
 	if (Game_ClassicMode) {
-		/* Swap around so 0.30 version is at top */
 		line2->yOffset = line1->yOffset;
 		line1->yOffset = posY;
 		Widget_Layout(line1);
 	} else {
-		/* We can't use y in TextWidget_Make because that DPI scales it */
 		line2->yOffset = posY + s->posAtlas.tex.height;
+	}
+
+	if (s->showDetailedPos) {
+		/* Position detailed info below line2 */
+		line3->xOffset = 2 + DisplayInfo.ContentOffsetX;
+		line3->yOffset = posY + s->posAtlas.tex.height + 5;
+		Widget_Layout(line3);
 	}
 
 	HUDScreen_LayoutHotbar();
@@ -253,6 +266,14 @@ static void HUDScreen_Layout(void* screen) {
 
 static int HUDScreen_KeyDown(void* screen, int key, struct InputDevice* device) {
 	struct HUDScreen* s = (struct HUDScreen*)screen;
+	
+	/* F3 toggles detailed position */
+	if (key == CCKEY_F3) {
+		s->showDetailedPos = !s->showDetailedPos;
+		HUDScreen_Layout(screen);
+		return true;
+	}
+	
 	return Elem_HandlesKeyDown(&s->hotbar, key, device);
 }
 
@@ -304,13 +325,16 @@ static void HUDScreen_NeedRedrawing(void* obj) {
 static void HUDScreen_Init(void* screen) {
 	struct HUDScreen* s = (struct HUDScreen*)screen;
 	s->maxVertices      = HUD_MAX_VERTICES;
+	s->showDetailedPos  = false;  // Disabled by default
 
 	HotbarWidget_Create(&s->hotbar);
 	TextWidget_Init(&s->line1);
 	TextWidget_Init(&s->line2);
+	TextWidget_Init(&s->line3);  // Add this
 	
 	s->line1.flags  |= WIDGET_FLAG_MAINSCREEN;
 	s->line2.flags  |= WIDGET_FLAG_MAINSCREEN;
+	s->line3.flags  |= WIDGET_FLAG_MAINSCREEN;  // Add this
 
 	Event_Register_(&UserEvents.HacksStateChanged, s, HUDScreen_HacksChanged);
 	Event_Register_(&TextureEvents.AtlasChanged,   s, HUDScreen_NeedRedrawing);
@@ -334,6 +358,30 @@ static void HUDScreen_UpdateFPS(struct HUDScreen* s, float delta) {
 	Game.ChunkUpdates = 0;
 }
 
+static void HUDScreen_UpdateDetailedPosition(struct HUDScreen* s) {
+	cc_string posStr; char posBuffer[STRING_SIZE];
+	Vec3 pos = Entities.CurPlayer->Base.Position;
+	
+	/* Check if position changed */
+	if (pos.x == s->lastPosX && pos.y == s->lastPosY && pos.z == s->lastPosZ) return;
+	
+	s->lastPosX = pos.x;
+	s->lastPosY = pos.y;
+	s->lastPosZ = pos.z;
+	
+	String_InitArray(posStr, posBuffer);
+	
+	String_AppendConst(&posStr, "X: ");
+	String_AppendFloat(&posStr, pos.x, 10);
+	String_AppendConst(&posStr, "\nY: ");
+	String_AppendFloat(&posStr, pos.y, 10);
+	String_AppendConst(&posStr, "\nZ: ");
+	String_AppendFloat(&posStr, pos.z, 10);
+	
+	TextWidget_Set(&s->line3, &posStr, &s->font);
+	s->dirty = true;
+}
+
 static void HUDScreen_Update(void* screen, float delta) {
 	struct HUDScreen* s = (struct HUDScreen*)screen;
 	IVec3 pos;
@@ -346,9 +394,13 @@ static void HUDScreen_Update(void* screen, float delta) {
 		if (HUDScreen_HasHacksChanged(s)) HUDScreen_RemakeLine2(s);
 	}
 
-	IVec3_Floor(&pos, &Entities.CurPlayer->Base.Position);
-	if (pos.x != s->lastX || pos.y != s->lastY || pos.z != s->lastZ) {
-		s->dirty = true;
+	if (s->showDetailedPos) {
+		HUDScreen_UpdateDetailedPosition(s);
+	} else {
+		IVec3_Floor(&pos, &Entities.CurPlayer->Base.Position);
+		if (pos.x != s->lastX || pos.y != s->lastY || pos.z != s->lastZ) {
+			s->dirty = true;
+		}
 	}
 }
 
@@ -408,7 +460,7 @@ static void HUDScreen_Render(void* screen, float delta) {
 		Gfx_BindDynamicVb(s->vb);
 		if (!Gui.HideHotbar) Widget_Render2(&s->hotbar, 12);
 
-		if (!Gui.HideCrosshair && Gui.IconsTex && !tablist_active) {
+		if (!Gui.HideCrosshair && Gui.IconsTex) {
 			Gfx_BindTexture(Gui.IconsTex);
 			Gfx_BindDynamicVb(s->vb); /* Have to rebind for mobile right now... */
 			Gfx_DrawVb_IndexedTris_Range(4, 0, DRAW_HINT_SPRITE);
@@ -521,6 +573,7 @@ static void TabListOverlay_Layout(void* screen) {
 	int i, x, y, width = 0, height = 0;
 	int columns = Math_CeilDiv(s->usedCount, LIST_NAMES_PER_COLUMN);
 
+	// Calculate dimensions (same as before)
 	for (i = 0; i < columns; i++) 
 	{
 		width += TabListOverlay_GetColumnWidth(s,  i);
@@ -528,7 +581,7 @@ static void TabListOverlay_Layout(void* screen) {
 		height = max(height, y);
 	}
 
-	minWidth = Display_ScaleX(480);
+	minWidth = Display_ScaleX(200);  // Smaller width for top-right
 	width    = max(width, minWidth);
 	paddingX = Display_ScaleX(10);
 	paddingY = Display_ScaleY(10);
@@ -536,9 +589,9 @@ static void TabListOverlay_Layout(void* screen) {
 	width  += paddingX * 2;
 	height += paddingY * 2;
 
-	y    = Window_UI.Height / 4 - height / 2;
-	s->x = Gui_CalcPos(ANCHOR_CENTRE,          0, width , Window_UI.Width );
-	s->y = Gui_CalcPos(ANCHOR_CENTRE, -max(0, y), height, Window_UI.Height);
+	// Position at TOP-RIGHT instead of center
+	s->x = Window_UI.Width - width - Display_ScaleX(10);  // 10px margin from right
+	s->y = Display_ScaleY(10);  // 10px from top
 
 	x = s->x + paddingX;
 	y = s->y + paddingY;
@@ -549,14 +602,8 @@ static void TabListOverlay_Layout(void* screen) {
 		x += TabListOverlay_GetColumnWidth(s, i);
 	}
 
-	s->y -= (s->title.height + paddingY);
 	s->width  = width;
-	minHeight = Display_ScaleY(300);
-	s->height = max(minHeight, height + s->title.height);
-
-	s->title.horAnchor = ANCHOR_CENTRE;
-	s->title.yOffset   = s->y + paddingY / 2;
-	Widget_Layout(&s->title);
+	s->height = height;
 }
 
 static void TabListOverlay_AddName(struct TabListOverlay* s, EntityID id, int index) {
@@ -787,17 +834,16 @@ static void TabListOverlay_ContextRecreated(void* screen) {
 	Font_Make(&s->font, size, FONT_FLAGS_PADDING);
 	s->usedCount = 0;
 
-	TextWidget_SetConst(&s->title, "Connected players:", &s->font);
 	Font_SetPadding(&s->font, 1);
 	Screen_UpdateVb(screen);
 
-	/* TODO: Just recreate instead of this? maybe */
+	/* Reload all players including headers */
 	for (id = 0; id < TABLIST_MAX_NAMES; id++) 
 	{
 		if (!TabList.NameOffsets[id]) continue;
 		TabListOverlay_AddName(s, (EntityID)id, -1);
 	}
-	TabListOverlay_SortAndLayout(s); /* TODO: Not do layout here too */
+	TabListOverlay_SortAndLayout(s);
 }
 
 static void TabListOverlay_BuildMesh(void* screen) {
@@ -809,7 +855,7 @@ static void TabListOverlay_BuildMesh(void* screen) {
 	
 	v = (struct VertexTextured*)Gfx_LockDynamicVb(s->vb,
 										VERTEX_FORMAT_TEXTURED, TEXTWIDGET_MAX + s->usedCount * 4);
-	Widget_BuildMesh(&s->title, &v);
+	Widget_BuildMesh(&s->title, &v);  // REMOVE THIS LINE
 
 	for (i = 0; i < s->usedCount; i++)
 	{
@@ -830,7 +876,7 @@ static void TabListOverlay_Render(void* screen, float delta) {
 	PackedCol topCol    = PackedCol_Make( 0,  0,  0, 180);
 	PackedCol bottomCol = PackedCol_Make(50, 50, 50, 205);
 
-	if (Game_HideGui || !IsOnlyChatActive()) return;
+	if (Game_HideGui) return;
 
 	Gfx_3DS_SetRenderScreen(TOP_SCREEN);
 
@@ -838,7 +884,7 @@ static void TabListOverlay_Render(void* screen, float delta) {
 
 	Gfx_SetVertexFormat(VERTEX_FORMAT_TEXTURED);
 	Gfx_BindDynamicVb(s->vb);
-	offset = Widget_Render2(&s->title, offset);
+	offset = Widget_Render2(&s->title, offset);  // REMOVE THIS LINE
 
 	for (i = 0; i < s->usedCount; i++)
 	{
@@ -850,6 +896,25 @@ static void TabListOverlay_Render(void* screen, float delta) {
 	}
 
 	Gfx_3DS_SetRenderScreen(BOTTOM_SCREEN);
+}
+
+static void TabListOverlay_Refresh(void* screen, float delta) {
+	struct TabListOverlay* s = (struct TabListOverlay*)screen;
+	int id, i;
+
+	/* Rebuild entire list every frame to catch all updates */
+	for (i = 0; i < s->usedCount; i++) {
+		Gfx_DeleteTexture(&s->textures[i].ID);
+	}
+	s->usedCount = 0;
+	
+	for (id = 0; id < TABLIST_MAX_NAMES; id++) 
+	{
+		if (!TabList.NameOffsets[id]) continue;
+		TabListOverlay_AddName(s, (EntityID)id, -1);
+	}
+	TabListOverlay_SortAndLayout(s);
+	s->dirty = true;
 }
 
 static void TabListOverlay_Free(void* screen) {
@@ -874,7 +939,7 @@ static void TabListOverlay_Init(void* screen) {
 }
 
 static const struct ScreenVTABLE TabListOverlay_VTABLE = {
-	TabListOverlay_Init,        Screen_NullUpdate,     TabListOverlay_Free,
+	TabListOverlay_Init,        TabListOverlay_Refresh,     TabListOverlay_Free,
 	TabListOverlay_Render,      TabListOverlay_BuildMesh,
 	Screen_FInput,              TabListOverlay_KeyUp,  Screen_FKeyPress, Screen_FText,
 	TabListOverlay_PointerDown, Screen_PointerUp,      Screen_FPointer,  Screen_FMouseScroll,
@@ -1226,8 +1291,12 @@ static int ChatScreen_KeyDown(void* screen, int key, struct InputDevice* device)
 	cc_bool handlesList  = playerListKey != CCKEY_TAB || !Gui.TabAutocomplete || !s->grabsInput;
 
 	if (InputBind_Claims(BIND_TABLIST, key, device) && handlesList) {
-		if (!tablist_active && !Server.IsSinglePlayer) {
-			TabListOverlay_Show(false);
+		// Toggle tablist visibility instead of just showing
+		struct Screen* tablist = Gui_GetScreen(GUI_PRIORITY_TABLIST);
+		if (tablist) {
+			Gui_Remove(tablist);
+		} else if (!Server.IsSinglePlayer) {
+			TabListOverlay_Show(true);  // Change false to true to keep it open
 		}
 		return true;
 	}

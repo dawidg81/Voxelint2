@@ -21,6 +21,17 @@ static float held_swingY;
 static float held_time, held_period = 0.25f;
 static BlockID held_lastBlock;
 
+/* Arm inertia / sway */
+static float sway_lastYaw, sway_lastPitch;
+static float sway_yaw, sway_pitch;       /* current lag, in degrees */
+static cc_bool sway_init;
+
+#define SWAY_STRENGTH   0.6f   /* how much of the camera turn is picked up as lag */
+#define SWAY_RETURN     10.0f  /* how fast it settles back (per second) */
+#define SWAY_MAX_DEG    12.0f  /* clamp on lag */
+#define SWAY_POS_SCALE  0.010f /* view-space units per degree of lag */
+#define SWAY_ROT_SCALE  1.0f   /* degrees of arm rotation per degree of lag */
+
 /* Since not using Entity_SetModel, which normally automatically does this */
 static void SetHeldModel(struct Model* model) {
 #ifdef CC_BUILD_CONSOLE
@@ -30,6 +41,45 @@ static void SetHeldModel(struct Model* model) {
 	maxVertices = model->maxVertices;
 	Gfx_DeleteDynamicVb(&held_entity.ModelVB);
 #endif
+}
+
+static void HeldBlockRenderer_Sway(float delta) {
+	struct Entity* p = &Entities.CurPlayer->Base;
+	float dYaw, dPitch, k;
+
+	if (!sway_init) {
+		sway_lastYaw = p->Yaw; sway_lastPitch = p->Pitch;
+		sway_yaw = 0; sway_pitch = 0;
+		sway_init = true;
+	}
+
+	/* Shortest signed angle difference (yaw wraps at 360) */
+	dYaw = p->Yaw - sway_lastYaw;
+	if (dYaw >  180.0f) dYaw -= 360.0f;
+	if (dYaw < -180.0f) dYaw += 360.0f;
+	dPitch = p->Pitch - sway_lastPitch;
+
+	sway_lastYaw = p->Yaw; sway_lastPitch = p->Pitch;
+
+	/* Arm lags behind the camera, so push opposite to the turn */
+	sway_yaw   -= dYaw   * SWAY_STRENGTH;
+	sway_pitch -= dPitch * SWAY_STRENGTH;
+
+	/* Ease back to rest (frame-rate independent enough, clamped for big deltas) */
+	k = delta * SWAY_RETURN; if (k > 1.0f) k = 1.0f;
+	sway_yaw   -= sway_yaw   * k;
+	sway_pitch -= sway_pitch * k;
+
+	Math_Clamp(sway_yaw,   -SWAY_MAX_DEG, SWAY_MAX_DEG);
+	Math_Clamp(sway_pitch, -SWAY_MAX_DEG, SWAY_MAX_DEG);
+
+	/* Apply in view space: x = right, y = up */
+	held_entity.Position.x += sway_yaw   * SWAY_POS_SCALE;
+	held_entity.Position.y += sway_pitch * SWAY_POS_SCALE;
+
+	held_entity.Yaw  += sway_yaw   * SWAY_ROT_SCALE;
+	held_entity.RotY += sway_yaw   * SWAY_ROT_SCALE;
+	held_entity.RotX += sway_pitch * SWAY_ROT_SCALE;
 }
 
 static void HeldBlockRenderer_RenderModel(void) {
@@ -230,6 +280,7 @@ void HeldBlockRenderer_Render(float delta) {
 
 	ResetHeldState();
 	DoAnimation(delta, lastSwingY);
+	HeldBlockRenderer_Sway(delta);
 	SetBaseOffset();
 	if (!Camera.Active->isThirdPerson) HeldBlockRenderer_RenderModel();
 
