@@ -524,7 +524,6 @@ static void Classic_Handshake(cc_uint8* data) {
 static void Classic_Ping(cc_uint8* data) { }
 
 static void Classic_StartLoading(void) {
-	World_NewMap();
 	LoadingScreen_Show(&Server.Name, &Server.MOTD);
 	WoM_CheckMotd();
 	classic_receivedFirstPos = false;
@@ -633,6 +632,10 @@ static void Classic_LevelFinalise(cc_uint8* data) {
 		Chat_AddRaw("   &cAttempted to load map over 2 GB in size");
 		FreeMapStates();
 	}
+
+	MapRenderer_KeepChunks = map1.blocks != NULL;  /* only mix when the new map is valid */
+	World_NewMap();
+	MapRenderer_KeepChunks = false;
 	
 #ifdef EXTENDED_BLOCKS
 	/* defer allocation of second map array if possible */

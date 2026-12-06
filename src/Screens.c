@@ -2036,7 +2036,7 @@ static struct LoadingScreen {
 	struct FontDesc font;
 	float progress;
 
-	int progX, progWidth, progHeight;
+	int progX, progY, progWidth, progHeight;
 	struct TextWidget title, message;   /* 'title' now shows the stats line */
 	cc_string titleStr, messageStr;
 	const char* lastState;
@@ -2049,10 +2049,13 @@ static struct LoadingScreen {
 	struct Widget* __widgets[2];
 } LoadingScreen CC_BIG_VAR;
 
-#define LOADING_MARGIN            8    /* distance from the top-left corner */
+#define LOADING_OFFSET_Y   40   /* bar distance below the screen centre / crosshair */
+#define LOADING_BOX_WIDTH  280  /* shadow box size */
+#define LOADING_BOX_HEIGHT 84
+#define LOADING_BOX_PAD    10   /* space above the bar inside the box */
 #define LOADING_BAR_WIDTH         120
 #define LOADING_BAR_HEIGHT        6
-#define LOADING_STATS_INTERVAL_MS 250  /* how often the text is rebuilt */
+#define LOADING_STATS_INTERVAL_MS 1  /* how often the text is rebuilt */
 
 static cc_uint64 load_bytes; /* level data bytes received for the current map */
 
@@ -2136,19 +2139,18 @@ static void LoadingScreen_Init(void* screen) {
 
 static void LoadingScreen_Layout(void* screen) {
 	struct LoadingScreen* s = (struct LoadingScreen*)screen;
-	int x = Display_ScaleX(LOADING_MARGIN);
-	int y = Display_ScaleY(LOADING_MARGIN);
 
-	s->progX      = x;
 	s->progWidth  = Display_ScaleX(LOADING_BAR_WIDTH);
 	s->progHeight = Display_ScaleY(LOADING_BAR_HEIGHT);
+	s->progX = Gui_CalcPos(ANCHOR_CENTRE, 0, s->progWidth,  Window_UI.Width);
+	s->progY = Gui_CalcPos(ANCHOR_CENTRE, Display_ScaleY(LOADING_OFFSET_Y),
+							s->progHeight, Window_UI.Height);
 
-	/* [bar] 42%  1.3 MiB  512.4 KiB/s */
-	Widget_SetLocation(&s->title,   ANCHOR_MIN, ANCHOR_MIN,
-		x + s->progWidth + Display_ScaleX(8), y);
-	/* second row: MOTD / generator stage */
-	Widget_SetLocation(&s->message, ANCHOR_MIN, ANCHOR_MIN,
-		x, y + Display_ScaleY(28));
+	/* stats text centred under the bar, MOTD / stage under that */
+	Widget_SetLocation(&s->title,   ANCHOR_CENTRE, ANCHOR_CENTRE,
+		0, Display_ScaleY(LOADING_OFFSET_Y + 20));
+	Widget_SetLocation(&s->message, ANCHOR_CENTRE, ANCHOR_CENTRE,
+		0, Display_ScaleY(LOADING_OFFSET_Y + 44));
 
 	s->dirty = true;
 }
@@ -2181,7 +2183,14 @@ static void LoadingScreen_BuildMesh(void* screen) {
 
 static void LoadingScreen_Render(void* screen, float delta) {
 	struct LoadingScreen* s = (struct LoadingScreen*)screen;
-	int offset, barY, filledWidth;
+	int offset, filledWidth, boxW, boxH, boxX, boxY;
+
+	/* shadow box first: Gfx_Draw2DFlat changes the bound vertex buffer/format */
+	boxW = Display_ScaleX(LOADING_BOX_WIDTH);
+	boxH = Display_ScaleY(LOADING_BOX_HEIGHT);
+	boxX = Gui_CalcPos(ANCHOR_CENTRE, 0, boxW, Window_UI.Width);
+	boxY = s->progY - Display_ScaleY(LOADING_BOX_PAD);
+	Gfx_Draw2DFlat(boxX, boxY, boxW, boxH, PackedCol_Make(0, 0, 0, 140));
 
 	Gfx_SetVertexFormat(VERTEX_FORMAT_TEXTURED);
 	Gfx_BindDynamicVb(s->vb);
@@ -2190,11 +2199,9 @@ static void LoadingScreen_Render(void* screen, float delta) {
 	offset = Widget_Render2(&s->title,   offset);
 	offset = Widget_Render2(&s->message, offset);
 
-	/* bar is vertically centred on the stats text */
-	barY        = s->title.y + (s->title.height - s->progHeight) / 2;
 	filledWidth = (int)(s->progWidth * s->progress);
-	Gfx_Draw2DFlat(s->progX, barY, s->progWidth, s->progHeight, PackedCol_Make(0,   0,   0, 150));
-	Gfx_Draw2DFlat(s->progX, barY, filledWidth,  s->progHeight, PackedCol_Make(128, 255, 128, 255));
+	Gfx_Draw2DFlat(s->progX, s->progY, s->progWidth, s->progHeight, PackedCol_Make(60, 60, 60, 255));
+	Gfx_Draw2DFlat(s->progX, s->progY, filledWidth,  s->progHeight, PackedCol_Make(128, 255, 128, 255));
 }
 
 static void LoadingScreen_Free(void* screen) {

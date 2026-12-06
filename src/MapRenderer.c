@@ -761,7 +761,12 @@ static void OnVisibilityChanged(void* obj) {
 static void DeleteChunks_(void* obj) { DeleteChunks(); }
 static void Refresh_(void* obj)      { MapRenderer_Refresh(); }
 
+cc_bool MapRenderer_KeepChunks;
+static cc_bool chunksKept;
+static int keptChunksX, keptChunksY, keptChunksZ;
+
 static void OnNewMap(void) {
+	chunksKept = false;
 	Game.ChunkUpdates = 0;
 	DeleteChunks();
 	ResetPartCounts();
@@ -771,19 +776,49 @@ static void OnNewMap(void) {
 	FreeParts();
 }
 
+/* Used only for the "new map" slot: keep meshes alive so they keep drawing */
+static void OnNewMapSoft(void) {
+	if (MapRenderer_KeepChunks && mapChunks) {
+		chunksKept = true;
+		Game.ChunkUpdates = 0;
+		chunkPos = IVec3_MaxValue();
+		return;
+	}
+	OnNewMap();
+}
+
 static void OnNewMapLoaded(void) {
+	int i;
+
+	if (chunksKept) {
+		cc_bool sameGrid = World.ChunksX == keptChunksX
+		                && World.ChunksY == keptChunksY
+		                && World.ChunksZ == keptChunksZ;
+		if (sameGrid) {
+			/* Keep old meshes; each chunk is replaced when its rebuild happens */
+			for (i = 0; i < chunksCount; i++)
+			{
+				mapChunks[i].flags &= ~(CHUNK_FLAG_EMPTY | CHUNK_FLAG_ALL_AIR);
+				mapChunks[i].flags |=  CHUNK_FLAG_DIRTY;
+			}
+			chunksKept = false;
+			chunkPos   = IVec3_MaxValue();
+			lastCamPos = Vec3_BigPos();
+			return;
+		}
+		OnNewMap(); /* different grid size: full teardown, using the old chunksCount */
+	}
+
 	chunksCount = World.ChunksCount;
-	/* TODO: Only perform reallocation when map volume has changed */
-	/*if (chunksCount != World.ChunksCount) { */
-		/* chunksCount = World.ChunksCount; */
-		FreeChunks();
-		FreeParts();
-		AllocateChunks();
-		AllocateParts();
-	/*}*/
+	FreeChunks();
+	FreeParts();
+	AllocateChunks();
+	AllocateParts();
 
 	InitChunks();
 	lastCamPos = Vec3_BigPos();
+
+	keptChunksX = World.ChunksX; keptChunksY = World.ChunksY; keptChunksZ = World.ChunksZ;
 }
 
 static void OnInit(void) {
@@ -804,9 +839,9 @@ static void OnInit(void) {
 }
 
 struct IGameComponent MapRenderer_Component = {
-	OnInit, /* Init */
-	OnNewMap, /* Free */
-	OnNewMap, /* Reset */
-	OnNewMap, /* OnNewMap */
-	OnNewMapLoaded /* OnNewMapLoaded */
+	OnInit,
+	OnNewMap,      /* Free */
+	OnNewMap,      /* Reset (disconnect etc.): always a full teardown */
+	OnNewMapSoft,  /* OnNewMap */
+	OnNewMapLoaded
 };
