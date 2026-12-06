@@ -2225,7 +2225,7 @@ CC_NOINLINE static void LoadingScreen_ShowCommon(const cc_string* title, const c
 }
 
 static const struct ScreenVTABLE LoadingScreen_VTABLE = {
-	LoadingScreen_Init,   Screen_NullUpdate, LoadingScreen_Free, 
+	LoadingScreen_Init,   LoadingScreen_Update, LoadingScreen_Free, 
 	LoadingScreen_Render, LoadingScreen_BuildMesh,
 	Screen_TInput,        Screen_InputUp,    Screen_TKeyPress,   Screen_TText,
 	Screen_TPointer,      Screen_PointerUp,  Screen_TPointer,    Screen_TMouseScroll,
@@ -2264,8 +2264,11 @@ static void GeneratingScreen_EndGeneration(void) {
 }
 
 static void GeneratingScreen_Update(void* screen, float delta) {
-	struct LoadingScreen* s    = (struct LoadingScreen*)screen;
-	const char* state = (const char*)Gen_CurrentState;
+	struct LoadingScreen* s = (struct LoadingScreen*)screen;
+	const char* state       = (const char*)Gen_CurrentState;
+
+	LoadingScreen_UpdateStats(s);
+
 	if (state == s->lastState) return;
 	s->lastState = state;
 
