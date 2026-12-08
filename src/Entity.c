@@ -23,6 +23,7 @@
 #include "Utils.h"
 #include "EntityRenderers.h"
 #include "Protocol.h"
+#include "HeldBlockRenderer.h"
 
 const char* const NameMode_Names[NAME_MODE_COUNT]   = { "None", "Hovered", "All", "AllHovered", "AllUnscaled" };
 const char* const ShadowMode_Names[SHADOW_MODE_COUNT] = { "None", "SnapToBlock", "Circle", "CircleAll" };
@@ -757,11 +758,34 @@ static void LocalPlayer_Tick(struct Entity* e, float delta) {
 	SoundComp_Tick(p, wasOnGround);
 }
 
+#define FP_BODY_BACK 0.20f  /* how far behind the camera the body is shifted (blocks) */
+
 static void LocalPlayer_RenderModel(struct Entity* e, float delta, float t) {
 	struct LocalPlayer* p = (struct LocalPlayer*)e;
 	AnimatedComp_GetCurrent(e, t);
 
-	if (!Camera.Active->isThirdPerson && p == Entities.CurPlayer) return;
+	if (!Camera.Active->isThirdPerson && p == Entities.CurPlayer) {
+		Vec3 saved;
+		float yawRad;
+
+		/* only the humanoid model has the first person body handling */
+		if (e->Model != Models.Human) return;
+
+		/* shift the body backwards so the camera isn't inside the torso */
+		saved  = e->Position;
+		yawRad = e->Yaw * MATH_DEG2RAD;
+		e->Position.x -= Math_SinF(yawRad) * FP_BODY_BACK;
+		e->Position.z += Math_CosF(yawRad) * FP_BODY_BACK;
+
+		Models.FirstPersonBody         = true;
+		Models.FirstPersonSkipRightArm = HeldBlockRenderer_Show;
+		Model_Render(e->Model, e);
+		Models.FirstPersonBody         = false;
+		Models.FirstPersonSkipRightArm = false;
+
+		e->Position = saved;
+		return;
+	}
 	Model_Render(e->Model, e);
 }
 

@@ -103,6 +103,9 @@ CC_VAR extern struct _ModelsData {
 	cc_uint8 skinType;
 	/* Whether to render arms like vanilla Minecraft Classic. */
 	cc_bool ClassicArms;
+	/* First person body rendering (head hidden). Set only around the local player's draw. */
+	cc_bool FirstPersonBody;
+	cc_bool FirstPersonSkipRightArm; /* right arm is drawn by the held item renderer instead */
 	/* Model currently being built or rendered. */
 	struct Model* Active;
 	/* Dynamic vertex buffer for uploading model vertices. */

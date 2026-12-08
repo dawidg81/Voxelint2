@@ -970,7 +970,21 @@ static void HumanModel_DrawCore(struct Entity* e, struct ModelSet* model, cc_boo
 	Model_DrawRotate(-e->Pitch * MATH_DEG2RAD, 0, 0, &model->hat, true);
 
 	Model_UnlockVB();
-	if (opaqueBody) {
+	if (Models.FirstPersonBody) {
+		/* Box order in the vertex buffer (from the draw calls above):
+		   0 head, 1 torso, 2 leftLeg, 3 rightLeg, 4 leftArm, 5 rightArm,
+		   64x64 skins add: 6 torsoLayer, 7 leftLegLayer, 8 rightLegLayer,
+		                    9 leftArmLayer, 10 rightArmLayer, 11 hat */
+		int B       = MODEL_BOX_VERTICES;
+		int count   = Models.FirstPersonSkipRightArm ? 4 : 5;
+
+		Gfx_SetAlphaTest(false);
+		Gfx_DrawVb_IndexedTris_Range(count * B, 1 * B, DRAW_HINT_NONE);  /* torso .. left arm (+ right arm) */
+		Gfx_SetAlphaTest(true);
+		if (type != SKIN_64x32) {
+			Gfx_DrawVb_IndexedTris_Range(count * B, 6 * B, DRAW_HINT_NONE); /* layers, no hat */
+		}
+	} else if (opaqueBody) {
 		/* human model draws the body opaque so players can't have invisible skins */
 		Gfx_SetAlphaTest(false);
 		Gfx_DrawVb_IndexedTris_Range(HUMAN_BASE_VERTICES, 0, DRAW_HINT_NONE);

@@ -133,6 +133,16 @@ static void PerspectiveCamera_UpdateMouse(struct LocalPlayer* p, float delta) {
 	states[i].deltaY = 0;
 }
 
+#define HEAD_ROLL_DEG    2.0f   /* max roll when strafing at walking speed */
+#define HEAD_LEAN_DEG    1.2f   /* forward/back pitch lean */
+#define HEAD_REF_SPEED   0.22f  /* blocks per tick that count as "full speed" */
+#define HEAD_LEAN_RATE   8.0f   /* smoothing rate (per second); higher = snappier */
+
+#define YAW_ROLL_DEG_PER_DPS  0.012f  /* degrees of roll per degree/second of turning */
+#define YAW_ROLL_MAX_DEG      3.0f    /* roll limit */
+#define YAW_ROLL_RATE         10.0f   /* smoothing rate (per second) */
+#define YAW_ROLL_MIN_DT       0.002f  /* ignore repeat calls within the same frame */
+
 static void PerspectiveCamera_CalcViewBobbing(struct LocalPlayer* p, float t, float velTiltScale) {
 	struct Entity* e = &p->Base;
 	struct Matrix tiltY, velX;
@@ -140,7 +150,15 @@ static void PerspectiveCamera_CalcViewBobbing(struct LocalPlayer* p, float t, fl
 	float vel, fall, xTilt, yTilt;
 	float bobStrength, bobbingHor, bobbingVer;
 	float velTiltStrength;
-	
+
+	struct Matrix leanZ, leanX;
+	static float leanRoll = 0.0f, leanPitch = 0.0f;
+	static cc_uint64 leanTime = 0;
+
+	static float yawRoll = 0.0f, yawLast = 0.0f;
+	static cc_uint64 yawTime = 0;
+	static cc_bool yawInit = false;
+
 	static float smoothFall0 = 0.0f;
 	static float smoothFall1 = 0.0f;
 	static float smoothFall2 = 0.0f;
@@ -148,6 +166,8 @@ static void PerspectiveCamera_CalcViewBobbing(struct LocalPlayer* p, float t, fl
 	if (!Game_ViewBobbing) {
 		Camera.TiltM     = Matrix_Identity;
 		Camera.TiltPitch = 0.0f;
+		leanRoll = leanPitch = 0.0f;
+		yawRoll = 0.0f; yawInit = false;
 		smoothFall0 = smoothFall1 = smoothFall2 = 0.0f;
 		return;
 	}
@@ -182,6 +202,67 @@ static void PerspectiveCamera_CalcViewBobbing(struct LocalPlayer* p, float t, fl
 		Camera.TiltPitch = smoothFall2;
 	} else {
 		Matrix_RotateX(&velX, fall);
+	}
+
+	/* ---- head roll / lean from horizontal movement ---- */
+	{
+		cc_uint64 now = Stopwatch_Measure();
+		float dt = Stopwatch_ElapsedMicroseconds(leanTime, now) / 1000000.0f;
+		float vx = Math_Lerp(p->OldVelocity.x, e->Velocity.x, t);
+		float vz = Math_Lerp(p->OldVelocity.z, e->Velocity.z, t);
+		float yawRad = e->Yaw * MATH_DEG2RAD;
+		float sinY = Math_SinF(yawRad), cosY = Math_CosF(yawRad);
+		float vRight = vx * cosY + vz * sinY;   /* same convention as camera bobbing */
+		float vFwd   = vx * sinY - vz * cosY;
+		float targetRoll, targetPitch, a;
+
+		leanTime = now;
+		if (dt > 0.1f) dt = 0.1f;               /* first call / pauses */
+
+		targetRoll = vRight / HEAD_REF_SPEED;   Math_Clamp(targetRoll,  -1.5f, 1.5f);
+		targetPitch = vFwd  / HEAD_REF_SPEED;   Math_Clamp(targetPitch, -1.5f, 1.5f);
+		targetRoll  *= HEAD_ROLL_DEG * MATH_DEG2RAD / velTiltScale;
+		targetPitch *= HEAD_LEAN_DEG * MATH_DEG2RAD / velTiltScale;
+
+		/* time-based smoothing, so it doesn't depend on frame rate */
+		a = 1.0f - Math_Exp2(-HEAD_LEAN_RATE * dt * 1.4427f);
+		leanRoll  += (targetRoll  - leanRoll)  * a;
+		leanPitch += (targetPitch - leanPitch) * a;
+
+		Matrix_RotateZ(&leanZ, leanRoll);
+		Matrix_RotateX(&leanX, leanPitch);
+		Matrix_MulBy(&Camera.TiltM, &leanZ);
+		Matrix_MulBy(&Camera.TiltM, &leanX);
+	}
+
+	/* ---- roll when turning the camera ---- */
+	{
+		struct Matrix rollM;
+		cc_uint64 now = Stopwatch_Measure();
+		float dt = Stopwatch_ElapsedMicroseconds(yawTime, now) / 1000000.0f;
+		float dYaw, rate, target, a;
+
+		if (!yawInit) {
+			yawInit = true; yawTime = now; yawLast = e->Yaw;
+		} else if (dt >= YAW_ROLL_MIN_DT) {
+			dYaw = e->Yaw - yawLast;
+			if (dYaw >  180.0f) dYaw -= 360.0f;   /* yaw wraps at 360 */
+			if (dYaw < -180.0f) dYaw += 360.0f;
+			rate = dYaw / dt;                      /* degrees per second */
+
+			target = -rate * YAW_ROLL_DEG_PER_DPS;
+			Math_Clamp(target, -YAW_ROLL_MAX_DEG, YAW_ROLL_MAX_DEG);
+			target *= MATH_DEG2RAD / velTiltScale;
+
+			if (dt > 0.1f) dt = 0.1f;              /* smoothing only: pauses shouldn't snap */
+			a = 1.0f - Math_Exp2(-YAW_ROLL_RATE * dt * 1.4427f);
+			yawRoll += (target - yawRoll) * a;
+
+			yawLast = e->Yaw; yawTime = now;
+		}
+
+		Matrix_RotateZ(&rollM, yawRoll);
+		Matrix_MulBy(&Camera.TiltM, &rollM);
 	}
 
 	Matrix_MulBy(&Camera.TiltM, &velX);

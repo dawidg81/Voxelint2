@@ -166,6 +166,12 @@ static void HeldBlockRenderer_Sway(float delta) {
 	held_entity.Position.y += sway_move.y;
 	held_entity.Position.z += sway_move.z;
 }
+
+/* where the hand sits relative to the held block (view space: x right, y up, z towards you) */
+#define HAND_OFFSET_X   0.10f
+#define HAND_OFFSET_Y  -0.12f
+#define HAND_OFFSET_Z   0.25f
+
 static void HeldBlockRenderer_RenderModel(void) {
 	struct Model* model;
 
@@ -183,6 +189,21 @@ static void HeldBlockRenderer_RenderModel(void) {
 		Gfx_SetAlphaTest(false);
 	}
 	else {
+		/* hand holding the block: same held_entity, so same sway / lag / animation */
+		struct Model* human = Entities.CurPlayer->Base.Model;
+		if (human->DrawArm) {
+			Vec3 pos = held_entity.Position;
+			SetHeldModel(human);
+			Vec3_Set(held_entity.ModelScale, 1.0f, 1.0f, 1.0f);
+			held_entity.Position.x += HAND_OFFSET_X;
+			held_entity.Position.y += HAND_OFFSET_Y;
+			held_entity.Position.z += HAND_OFFSET_Z;
+
+			Model_RenderArm(human, &held_entity);
+			Gfx_SetAlphaTest(false);
+			held_entity.Position = pos;
+		}
+
 		model = Models.Block;
 		SetHeldModel(model);
 		Vec3_Set(held_entity.ModelScale, 0.4f, 0.4f, 0.4f);
@@ -191,7 +212,7 @@ static void HeldBlockRenderer_RenderModel(void) {
 		Model_Render(model, &held_entity);
 		Gfx_RestoreAlphaState(Blocks.Draw[held_block]);
 	}
-	
+
 	Gfx_SetDepthTest(true);
 	/* Gfx_SetDepthWrite(true); */
 	Gfx_SetFaceCulling(false);
@@ -215,6 +236,10 @@ static void ResetHeldState(void) {
 	held_entity.Yaw   = -45.0f; held_entity.RotY = -45.0f;
 	held_entity.Pitch = 0.0f;   held_entity.RotX = 0.0f;
 	held_entity.ModelBlock   = held_block;
+
+	held_entity.Position.x -= Camera.BobbingHor;
+	held_entity.Position.y -= Camera.BobbingVer;
+	held_entity.Position.z -= Camera.BobbingHor;
 
 	held_entity.SkinType     = p->SkinType;
 	held_entity.TextureId    = p->TextureId;
